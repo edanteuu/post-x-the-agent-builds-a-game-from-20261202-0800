@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SKYLINE STACK — one button, 47 floors</title>
+<style>
+  html,body{margin:0;height:100%;background:#0b1026;color:#eef2ff;font-family:system-ui,sans-serif}
+  #wrap{display:flex;flex-direction:column;align-items:center;gap:10px;padding:16px}
+  canvas{background:linear-gradient(#0b1026,#141b3d);border:2px solid #2b3a7a;border-radius:10px}
+  #hud{font-size:20px;font-weight:700;letter-spacing:.04em}
+  #hint{opacity:.75;font-size:14px}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="hud">FLOOR 0 · COMBO x1 · SCORE 0</div>
+  <canvas id="game" width="480" height="640"></canvas>
+  <div id="hint">Click / tap / Space to drop the block. Perfect drops grow the combo. Beat 47 floors!</div>
+</div>
+<script>
+"use strict";
+// SKYLINE STACK — a one-button tower stacker built from one prompt.
+// A crane swings a block left and right; one click drops it. Overhang is
+// trimmed away, perfect drops keep the width and grow the combo multiplier.
+const cv = document.getElementById("game");
+const ctx = cv.getContext("2d");
+const hud = document.getElementById("hud");
+const W = cv.width, H = cv.height;
+const BLOCK_H = 26, START_W = 220, PERFECT_TOL = 6;
+const COLORS = ["#ff5d8f", "#ffb84d", "#4dd2ff", "#7dff9a", "#c792ff", "#ffe14d"];
+
+let tower, swing, combo, score, falling, over, camY;
+
+function reset() {
+  tower = [{ x: W / 2 - START_W / 2, w: START_W, y: 0 }];
+  swing = { x: 0, w: START_W, dir: 1, speed: 3.2 };
+  combo = 1; score = 0; falling = null; over = false; camY = 0;
+  draw();
+}
+
+function top() { return tower[tower.length - 1]; }
+
+function drop() {
+  if (over) { reset(); return; }
+  if (falling) return;
+  falling = { x: swing.x, w: swing.w, y: -BLOCK_H * 3, vy: 0 };
+}
+
+function land() {
+  const t = top();
+  const left = Math.max(falling.x, t.x);
+  const right = Math.min(falling.x + falling.w, t.x + t.w);
+  const overlap = right - left;
+  if (overlap <= 0) { over = true; draw(); return; }
+  const perfect = Math.abs(falling.x - t.x) <= PERFECT_TOL;
+  const placed = perfect
+    ? { x: t.x, w: t.w, y: t.y + BLOCK_H }
+    : { x: left, w: overlap, y: t.y + BLOCK_H };
+  tower.push(placed);
+  combo = perfect ? Math.min(5, combo + 1) : 1;
+  score += 100 * combo + (perfect ? 50 : 0);
+  swing.w = placed.w;
+  swing.speed = Math.min(7.5, swing.speed + 0.12);
+  falling = null;
+  if (placed.y - camY > H * 0.55) camY = placed.y - H * 0.55;
+  draw();
+}
+
+function step() {
+  if (!over) {
+    swing.x += swing.dir * swing.speed;
+    if (swing.x < 0) { swing.x = 0; swing.dir = 1; }
+    if (swing.x + swing.w > W) { swing.x = W - swing.w; swing.dir = -1; }
+    if (falling) {
+      falling.vy += 0.9;
+      falling.y += falling.vy;
+      const targetY = top().y + BLOCK_H;
+      if (falling.y >= targetY) { falling.y = targetY; land(); }
+    }
+    draw();
+  }
+  requestAnimationFrame(step);
+}
+
+function drawBlock(x, yTop, w, color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(x, yTop, w, BLOCK_H - 2);
+  ctx.fillStyle = "rgba(255,255,255,.25)";
+  ctx.fillRect(x, yTop, w, 4);
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  // height marker at floor 47
+  const markerY = H - 60 - 47 * BLOCK_H + camY;
+  if (markerY > -20 && markerY < H) {
+    ctx.strokeStyle = "#ffe14d"; ctx.setLineDash([6, 6]);
+    ctx.beginPath(); ctx.moveTo(0, markerY); ctx.lineTo(W, markerY); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#ffe14d"; ctx.font = "bold 14px system-ui";
+    ctx.fillText("47 FLOORS", 8, markerY - 6);
+  }
+  // crane rail + swinging block
+  const railY = 40;
+  ctx.fillStyle = "#2b3a7a"; ctx.fillRect(0, railY - 6, W, 6);
+  if (!over && !falling) {
+    ctx.strokeStyle = "#8fa3e8";
+    ctx.beginPath();
+    ctx.moveTo(swing.x + swing.w / 2, railY);
+    ctx.lineTo(swing.x + swing.w / 2, railY + 34);
+    ctx.stroke();
+    drawBlock(swing.x, railY + 34, swing.w, COLORS[tower.length % COLORS.length]);
+  }
+  // falling block
+  if (falling) {
+    const yTop = H - 60 - falling.y + camY - BLOCK_H;
+    drawBlock(falling.x, yTop, falling.w, COLORS[tower.length % COLORS.length]);
+  }
+  // tower
+  for (let i = 0; i < tower.length; i++) {
+    const b = tower[i];
+    const yTop = H - 60 - b.y + camY - BLOCK_H;
+    if (yTop > H || yTop < -BLOCK_H) continue;
+    drawBlock(b.x, yTop, b.w, COLORS[i % COLORS.length]);
+  }
+  // ground
+  ctx.fillStyle = "#1c2650"; ctx.fillRect(0, H - 60 + camY, W, 60);
+  hud.textContent = "FLOOR " + (tower.length - 1) + " · COMBO x" + combo + " · SCORE " + score;
+  if (over) {
+    ctx.fillStyle = "rgba(11,16,38,.78)"; ctx.fillRect(0, H / 2 - 70, W, 140);
+    ctx.fillStyle = "#eef2ff"; ctx.font = "bold 30px system-ui"; ctx.textAlign = "center";
+    ctx.fillText("TOWER DOWN AT " + (tower.length - 1), W / 2, H / 2 - 8);
+    ctx.font = "16px system-ui";
+    ctx.fillText("Click to stack again — beat 47 floors!", W / 2, H / 2 + 24);
+    ctx.textAlign = "left";
+  }
+}
+
+addEventListener("pointerdown", drop);
+addEventListener("keydown", (e) => { if (e.code === "Space") { e.preventDefault(); drop(); } });
+reset();
+requestAnimationFrame(step);
+</script>
+</body>
+</html>
